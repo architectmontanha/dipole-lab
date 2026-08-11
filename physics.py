@@ -78,38 +78,45 @@ def order_parameter(phases):
 
 # ---------------------------------------------------------------- campos
 
-def hertz_fields(points, dip_pos, phases, p0, omega):
+def hertz_fields(points, dip_pos, phases, p0, omega, pdir=None):
     """Fasores E (M,3) e B (M,3) somados sobre os dipolos (soma COERENTE),
     e u_inc (M): soma das densidades de energia individuais (soma INCOERENTE).
 
-    points: (M,3). dip_pos: (Nd,3). phases: (Nd,). Momento p0 z^ em cada dipolo.
+    points: (M,3). dip_pos: (Nd,3). phases: (Nd,). Momento de modulo p0.
+    pdir: (Nd,3) direcoes unitarias do momento, ou None para z^ em todos
+    (comportamento historico; um arranjo inclinado de verdade gira o momento
+    junto com a posicao, entao inclinacao exige passar pdir).
     """
     k = omega / C
     m = points.shape[0]
+    nd = dip_pos.shape[0]
+    if pdir is None:
+        u_dir = np.zeros((nd, 3))
+        u_dir[:, 2] = 1.0
+    else:
+        u_dir = np.asarray(pdir, dtype=float)
+        u_dir = u_dir / np.linalg.norm(u_dir, axis=1)[:, None]
     e_tot = np.zeros((m, 3), dtype=complex)
     b_tot = np.zeros((m, 3), dtype=complex)
     u_inc = np.zeros(m)
     pref_e = p0 / (4 * np.pi * EPS0)
     pref_b = MU0 * C * k * k * p0 / (4 * np.pi)
-    for j in range(dip_pos.shape[0]):
+    for j in range(nd):
         d = points - dip_pos[j]
         r = np.sqrt(np.einsum("ij,ij->i", d, d))
         r = np.maximum(r, 1e-12)
         n = d / r[:, None]
-        nz = n[:, 2]
+        uj = u_dir[j]
+        npu = n @ uj                               # n.p^ (era nz quando p^=z^)
         ph = np.exp(1j * (k * r + phases[j]))
         rad = k * k * ph / r                       # termo de radiacao ~1/r
         near = (1.0 / r**3 - 1j * k / r**2) * ph   # zonas proxima/intermediaria
-        ej = np.empty((m, 3), dtype=complex)
-        # E = pref_e [ rad (z^ - n nz) + near (3 n nz - z^) ]
-        ej[:, 0] = pref_e * (-rad * n[:, 0] * nz + near * 3 * n[:, 0] * nz)
-        ej[:, 1] = pref_e * (-rad * n[:, 1] * nz + near * 3 * n[:, 1] * nz)
-        ej[:, 2] = pref_e * (rad * (1 - nz * nz) + near * (3 * nz * nz - 1))
-        # B = pref_b (n x z^) e^{ikr}/r (1 + i/(kr));  n x z^ = (ny, -nx, 0)
+        # E = pref_e [ rad (p^ - n (n.p^)) + near (3 n (n.p^) - p^) ]
+        ej = pref_e * (rad[:, None] * (uj[None, :] - n * npu[:, None])
+                       + near[:, None] * (3 * n * npu[:, None] - uj[None, :]))
+        # B = pref_b (n x p^) e^{ikr}/r (1 + i/(kr))
         bcom = pref_b * ph / r * (1 + 1j / (k * r))
-        bj = np.zeros((m, 3), dtype=complex)
-        bj[:, 0] = bcom * n[:, 1]
-        bj[:, 1] = -bcom * n[:, 0]
+        bj = bcom[:, None] * np.cross(n, uj[None, :])
         e_tot += ej
         b_tot += bj
         u_inc += (EPS0 / 4) * np.einsum("ij,ij->i", np.abs(ej), np.abs(ej)) \
@@ -157,14 +164,15 @@ def _far_radius(dip_pos, omega):
     return 60 * (2 * np.pi * C / omega) + 3 * extent
 
 
-def radiated_power(dip_pos, phases, p0, omega, n_theta=48, n_phi=96):
+def radiated_power(dip_pos, phases, p0, omega, n_theta=48, n_phi=96, pdir=None):
     """Potencia total radiada: integral de <S>.n^ numa esfera distante."""
     pts, nhat, w = _sphere_grid(_far_radius(dip_pos, omega), n_theta, n_phi)
-    e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega)
+    e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega, pdir)
     return float(np.sum(np.einsum("ij,ij->i", poynting(e, b), nhat) * w))
 
 
-def net_force(dip_pos, phases, p0, omega, n_theta=64, n_phi=128, radius=None):
+def net_force(dip_pos, phases, p0, omega, n_theta=64, n_phi=128, radius=None,
+              pdir=None):
     """Forca liquida media sobre TUDO que estiver dentro da esfera.
 
     Conservacao de momento em eletrodinamica (Jackson, cap. 6): a forca sobre
@@ -190,7 +198,7 @@ def net_force(dip_pos, phases, p0, omega, n_theta=64, n_phi=128, radius=None):
     if radius is None:
         radius = _far_radius(dip_pos, omega)
     pts, nhat, w = _sphere_grid(radius, n_theta, n_phi)
-    e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega)
+    e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega, pdir)
     # T.n^ = 1/2 Re[eps0 E (E*.n^) + B (B*.n^)/mu0] - u n^
     en = np.einsum("ij,ij->i", np.conj(e), nhat)
     bn = np.einsum("ij,ij->i", np.conj(b), nhat)
@@ -323,6 +331,40 @@ if __name__ == "__main__":
         esc = prad / C
         print(f"[{nome:34s}] F_z/(P/c) = {f[2]/esc:+.6f}   |F|/(P/c) = "
               f"{np.linalg.norm(f)/esc:.6f}   |F| = {np.linalg.norm(f):.3e} N")
+
+    # ---- Quebra de simetria: a regra de selecao acima vale para aneis
+    # COAXIAIS, paralelos e de raio igual. Inclinar ou deslocar um deles quebra
+    # a simetria e a forca aparece -- sempre como recuo, sempre abaixo de P/c,
+    # e (o ponto interessante) uma ordem de grandeza PIOR que simplesmente
+    # defasar uma linha. O momento do dipolo gira junto com a posicao (pdir).
+    def _rotx(beta):
+        c, s = np.cos(beta), np.sin(beta)
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+    def aneis_quebrados(beta=0.0, desloc=0.0, offset=0.0, sep=0.5, spac=0.5, nn=8):
+        base = build_array("anel", nn, spac * lam)
+        rot = _rotx(beta)
+        pos_ = np.vstack([base + np.array([0, 0, +sep * lam / 2]),
+                          base @ rot.T + np.array([desloc * lam, 0, -sep * lam / 2])])
+        pdir_ = np.vstack([np.tile([0, 0, 1.0], (nn, 1)),
+                           np.tile(rot @ np.array([0, 0, 1.0]), (nn, 1))])
+        phs_ = np.concatenate([build_phases("progressiva", nn, 2 * np.pi / nn),
+                               build_phases("progressiva", nn, -2 * np.pi / nn) + offset])
+        return pos_, phs_, pdir_
+
+    print("\n--- contra-rotativos, quebrando a simetria ---")
+    for nome, kw in [("coaxial, alinhado (referencia)", {}),
+                     ("inclinado 30 graus",             {"beta": np.pi / 6}),
+                     ("deslocado 0.5 lam",              {"desloc": 0.5}),
+                     ("inclinado 90 + offset 0.3pi",    {"beta": np.pi / 2,
+                                                         "offset": 0.3 * np.pi})]:
+        pos_, phs_, pdir_ = aneis_quebrados(**kw)
+        f, _, prad = net_force(pos_, phs_, p0, omega, n_theta=48, n_phi=96, pdir=pdir_)
+        esc = prad / C
+        print(f"[{nome:30s}] |F|/(P/c) = {np.linalg.norm(f)/esc:.6f}   "
+              f"F/(P/c) = ({f[0]/esc:+.5f}, {f[1]/esc:+.5f}, {f[2]/esc:+.5f})")
+    print("  (comparar com linha N=8 progressiva: 0.46629 -- geometria toroidal")
+    print("   e uma forma RUIM de direcionar momento, nao so uma forma comum)")
 
     # Independencia do raio: se F e mesmo fluxo de momento em regime estacionario,
     # nao pode depender de onde a superficie foi desenhada. Inclui um caso de
