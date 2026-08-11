@@ -76,6 +76,14 @@ def simulate(body):
     p_rad = ph.radiated_power(p["pos"], p["phases"], p["p0"], p["omega"])
     p1 = ph.larmor_power(p["p0"], p["omega"])
 
+    # ---- forca liquida: fluxo de momento pela esfera distante. |F| <= P/c,
+    # com igualdade so pra feixe perfeitamente colimado; a fracao e a
+    # direcionalidade de momento do arranjo.
+    f_net, f_rec, _ = ph.net_force(p["pos"], p["phases"], p["p0"], p["omega"],
+                                   n_theta=48, n_phi=96)
+    f_mag = float(np.linalg.norm(f_net))
+    f_teto = p_rad / ph.C
+
     # ---- relatividade geral, campo fraco
     m_eq, h_1m, p_gw = ph.weak_field(u_tot_coh, max(p["extent"], p["lam"]),
                                      p["breath_amp"], p["f_resp"])
@@ -99,6 +107,10 @@ def simulate(body):
             "P_rad": p_rad, "P1": p1,
             "P_gain": p_rad / (p["n"] * p1) if p1 > 0 else 0.0,
             "peak_ratio": float(np.max(ratio)),
+            "F": f_net.tolist(), "F_mag": f_mag,
+            "F_teto": f_teto,
+            "F_frac": f_mag / f_teto if f_teto > 0 else 0.0,
+            "F_resid": float(np.linalg.norm(f_net - f_rec)) / f_teto if f_teto > 0 else 0.0,
             "m_eq": m_eq, "h_1m": h_1m, "P_gw": p_gw,
             "h_vs_ligo": h_1m / 1e-21,
         },

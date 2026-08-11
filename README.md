@@ -16,7 +16,10 @@ Os emissores são todos idênticos. Mesmo assim, o mapa mostra regiões onde o c
 **2. Leis efetivas têm domínio de validade, e a fronteira pode ser medida em vez de postulada.**
 Existe um regime (espaçamento pequeno diante do comprimento de onda) em que uma única variável coletiva, o parâmetro de ordem `r` de Kuramoto, prevê a potência total radiada: `P = N²r²P₁`. O lab varre 49 configurações de fase e mostra os pontos caindo na reta com desvio médio de 0,026. Aumente o espaçamento para 1,5λ e a mesma varredura se espalha com desvio de 0,37. Nada da física quebrou entre os dois casos. O que quebrou foi a suficiência do resumo, e o desvio medido é a definição operacional da fronteira. A propósito: o regime onde o resumo falha é exatamente o que a engenharia de antenas explora para apontar feixes.
 
-**3. Quantos degraus separam energia organizada de gravidade detectável.**
+**3. Empuxo é fluxo de momento, e o lab mede a conta fechando.**
+Arranjo coerente concentra energia — e isso não empurra nada. A força líquida sobre tudo dentro de uma superfície é `∮⟨T⟩·n̂ dA`, o momento que atravessa a superfície, e mais nada; em regime periódico não há terceiro termo onde esconder empuxo. O lab integra isso e mostra na tela em unidades de `P/c`, o teto do foguete de fóton: fase uniforme dá **0,000000**, fase progressiva dá **0,47** e **0,67** conforme o feixe é apontado. A mesma medida derruba a intuição de que coerência gera empuxo — a configuração de coerência máxima (`r`=1) tem força zero, e a de coerência nula (`r`=0) tem a maior de todas. Dois anéis com a fase circulando em sentidos opostos dão zero em todo espaçamento, por regra de seleção azimutal e não por cancelamento; inverta um dos sentidos e o empuxo aparece, como recuo de feixe comum.
+
+**4. Quantos degraus separam energia organizada de gravidade detectável.**
 Energia concentrada pesa e curva o espaço-tempo; isso é física estabelecida, e o lab calcula o tensor energia-momento completo em qualquer ponto (clique no mapa). O resultado numérico é que a perturbação métrica de um arranjo de laboratório fica cerca de 31 ordens de grandeza abaixo da sensibilidade do LIGO, e a emissão de ondas gravitacionais do arranjo pulsante fica na casa de 10⁻⁹⁷ W. O lab não vende promessa nem enterra a pergunta: ele entrega a régua, configuração por configuração.
 
 ## Para quem serve
@@ -66,7 +69,7 @@ Abra http://localhost:8744 (no Windows, o `INICIAR-DIPOLE-LAB.bat` faz os dois p
 python physics.py
 ```
 
-Confere o núcleo contra resultados exatos conhecidos: potência de um dipolo contra a fórmula de Larmor (erro 0,0000%) e os três limites clássicos de dois dipolos (4×P₁ coerente colado, 2×P₁ distante, ~0 em anti-fase). Se esses números não baterem na sua máquina, não confie no resto.
+Confere o núcleo contra resultados exatos conhecidos: potência de um dipolo contra a fórmula de Larmor (erro 0,0000%) e os três limites clássicos de dois dipolos (4×P₁ coerente colado, 2×P₁ distante, ~0 em anti-fase). Depois a força líquida: contra a integral analítica do padrão de radiação de um par endfire (mesmas seis casas), e contra si mesma em esferas de raio 20λ, 60λ e 180λ (idêntica — se fosse artefato de superfície, não seria). Se esses números não baterem na sua máquina, não confie no resto.
 
 ## Honestidade epistemológica
 

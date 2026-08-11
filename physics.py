@@ -135,24 +135,71 @@ def stress_tensor_at(e, b):
 
 # ---------------------------------------------------------------- integrais
 
-def radiated_power(dip_pos, phases, p0, omega, n_theta=48, n_phi=96):
-    """Potencia total radiada: integral de <S>.n^ numa esfera distante."""
-    extent = float(np.max(np.linalg.norm(dip_pos, axis=1))) if len(dip_pos) else 0.0
-    lam = 2 * np.pi * C / omega
-    radius = 60 * lam + 3 * extent
+def _sphere_grid(radius, n_theta, n_phi):
+    """Malha de quadratura (ponto-medio) sobre uma esfera de raio dado.
+
+    Devolve (pts, nhat, w) com w = sin(theta) dtheta dphi R^2, de modo que
+    a integral de superficie de f vira simplesmente sum(f * w).
+    """
     th = (np.arange(n_theta) + 0.5) * np.pi / n_theta
     phg = (np.arange(n_phi) + 0.5) * 2 * np.pi / n_phi
     tt, pp = np.meshgrid(th, phg, indexing="ij")
     nhat = np.column_stack([(np.sin(tt) * np.cos(pp)).ravel(),
                             (np.sin(tt) * np.sin(pp)).ravel(),
                             np.cos(tt).ravel()])
-    pts = radius * nhat
+    w = np.sin(tt).ravel() * (np.pi / n_theta) * (2 * np.pi / n_phi) * radius**2
+    return radius * nhat, nhat, w
+
+
+def _far_radius(dip_pos, omega):
+    """Raio de uma esfera confortavelmente na zona de radiacao do arranjo."""
+    extent = float(np.max(np.linalg.norm(dip_pos, axis=1))) if len(dip_pos) else 0.0
+    return 60 * (2 * np.pi * C / omega) + 3 * extent
+
+
+def radiated_power(dip_pos, phases, p0, omega, n_theta=48, n_phi=96):
+    """Potencia total radiada: integral de <S>.n^ numa esfera distante."""
+    pts, nhat, w = _sphere_grid(_far_radius(dip_pos, omega), n_theta, n_phi)
     e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega)
-    s = poynting(e, b)
-    flux = np.einsum("ij,ij->i", s, nhat)
-    dth = np.pi / n_theta
-    dph = 2 * np.pi / n_phi
-    return float(np.sum(flux * np.sin(tt).ravel()) * radius**2 * dth * dph)
+    return float(np.sum(np.einsum("ij,ij->i", poynting(e, b), nhat) * w))
+
+
+def net_force(dip_pos, phases, p0, omega, n_theta=64, n_phi=128, radius=None):
+    """Forca liquida media sobre TUDO que estiver dentro da esfera.
+
+    Conservacao de momento em eletrodinamica (Jackson, cap. 6): a forca sobre
+    as fontes contidas num volume V e
+
+        F_i = integral_S <T_ij> n_j dA  -  d/dt integral_V g_i dV
+
+    e em regime periodico o segundo termo tem media temporal NULA. Portanto a
+    forca liquida media E o fluxo de momento que atravessa a superficie, e nada
+    mais. "Empuxo sem expulsar momento" nao e hipotese a testar em bancada: e
+    uma extrapolacao pra fora do dominio de validade da intuicao, e as mesmas
+    equacoes de Maxwell que este modulo ja resolve dizem que a integral fecha
+    em zero. Esta funcao existe pra que isso seja MEDIDO aqui, com barra de
+    erro, em vez de postulado dos dois lados da discussao.
+
+    Devolve (F, F_recuo, P_rad):
+      F       (3,) pelo tensor de tensoes; vale em qualquer raio
+      F_recuo (3,) por -(1/c) integral (S.n^) n^ dA; so vale na zona de radiacao
+      P_rad   escalar, pra ler |F| na sua escala natural, P/c
+    Na zona de radiacao os dois coincidem: a diferenca entre eles mede quanto
+    campo proximo ainda cruza a esfera, ou seja, se o raio foi longe o bastante.
+    """
+    if radius is None:
+        radius = _far_radius(dip_pos, omega)
+    pts, nhat, w = _sphere_grid(radius, n_theta, n_phi)
+    e, b, _ = hertz_fields(pts, dip_pos, phases, p0, omega)
+    # T.n^ = 1/2 Re[eps0 E (E*.n^) + B (B*.n^)/mu0] - u n^
+    en = np.einsum("ij,ij->i", np.conj(e), nhat)
+    bn = np.einsum("ij,ij->i", np.conj(b), nhat)
+    tn = 0.5 * np.real(EPS0 * e * en[:, None] + b * bn[:, None] / MU0)
+    tn -= energy_density(e, b)[:, None] * nhat
+    flux = np.einsum("ij,ij->i", poynting(e, b), nhat)
+    return (np.einsum("ij,i->j", tn, w),
+            -np.einsum("i,ij,i->j", flux, nhat, w) / C,
+            float(np.sum(flux * w)))
 
 
 def larmor_power(p0, omega):
@@ -219,3 +266,76 @@ if __name__ == "__main__":
     pos = build_array("linha", 2, 0.01 * lam)
     p2 = radiated_power(pos, np.array([0.0, np.pi]), p0, omega)
     print(f"[2 dipolos anti-fase, d=0.01lam] P/P1 = {p2/p_ana:.6f}  esperado ~0 (cancelamento)")
+
+    # ---- Fase 2: forca liquida. Escala natural de comparacao: P/c (recuo de
+    # um feixe perfeitamente colimado). |F|/(P/c) e a fracao de direcionalidade:
+    # 0 = arranjo que nao empurra nada, 1 = teto do foguete de foton.
+    print("\n--- forca liquida: <F> = integral <T>.n^ dA, em unidades de P/c ---")
+    casos = [
+        ("1 dipolo",                  build_array("linha", 1, 0.0),        np.zeros(1)),
+        ("anel N=8, fase uniforme",   build_array("anel", 8, 0.5 * lam),   build_phases("uniforme", 8)),
+        ("anel N=8, fase alternada",  build_array("anel", 8, 0.5 * lam),   build_phases("alternada", 8)),
+        ("linha N=8, uniforme",       build_array("linha", 8, 0.5 * lam),  build_phases("uniforme", 8)),
+        ("linha N=8, progressiva",    build_array("linha", 8, 0.5 * lam),  build_phases("progressiva", 8, np.pi / 2)),
+        ("linha N=8, progressiva 3pi/4", build_array("linha", 8, 0.5 * lam), build_phases("progressiva", 8, 3 * np.pi / 4)),
+    ]
+    for nome, pos, ph_ in casos:
+        f, f_rec, prad = net_force(pos, ph_, p0, omega)
+        escala = prad / C
+        frac = np.linalg.norm(f) / escala if escala > 0 else 0.0
+        # discordancia entre as duas contas = campo proximo residual na esfera
+        disc = np.linalg.norm(f - f_rec) / escala if escala > 0 else 0.0
+        print(f"[{nome:28s}] |F|/(P/c) = {frac:8.5f}   F/(P/c) = "
+              f"({f[0]/escala:+.5f}, {f[1]/escala:+.5f}, {f[2]/escala:+.5f})"
+              f"   |F-F_recuo|/(P/c) = {disc:.2e}")
+
+    # ---- Dois aneis coaxiais com a fase circulando: o que este lab consegue
+    # modelar da ideia "dois toros contra-rotativos". Fase progressiva ao redor
+    # de um anel e um modo azimutal m = +-1 (o padrao circula).
+    #
+    # O resultado nao e "as forcas se cancelam". E uma REGRA DE SELECAO:
+    #   - cada anel e planar, e arranjo planar de dipolos identicos radia
+    #     simetricamente em relacao ao proprio plano -> momento axial zero;
+    #   - o termo de interferencia entre m=+1 e m=-1 carrega dependencia
+    #     azimutal e^{2i phi}, e momento no eixo exige indice azimutal 0.
+    #     Logo o cruzado integra a zero em phi -- para QUALQUER defasagem
+    #     entre os aneis. Contra-rotacao e exatamente a configuracao que nao
+    #     consegue produzir empuxo axial.
+    # Co-rotativos (m igual) com defasagem axial ja tem cruzado com indice 0:
+    # ai aparece forca -- e ela e recuo de feixe endfire comum, nada mais.
+    def dois_aneis(dphi_a, dphi_b, sep, offset=0.0, n=8, spac=0.5):
+        a = build_array("anel", n, spac * lam) + np.array([0, 0, +sep * lam / 2])
+        b = build_array("anel", n, spac * lam) + np.array([0, 0, -sep * lam / 2])
+        return (np.vstack([a, b]),
+                np.concatenate([build_phases("progressiva", n, dphi_a),
+                                build_phases("progressiva", n, dphi_b) + offset]))
+    print("\n--- dois aneis coaxiais, fase circulando (analogo de toro) ---")
+    dphi = 2 * np.pi / 8
+    for nome, (pos_, ph2) in [
+            ("contra-rotativos, sem defasagem", dois_aneis(+dphi, -dphi, 0.5)),
+            ("contra-rotativos, defasados 0.3pi", dois_aneis(+dphi, -dphi, 0.5, 0.3 * np.pi)),
+            ("contra-rotativos, defasados 0.5pi", dois_aneis(+dphi, -dphi, 0.5, 0.5 * np.pi)),
+            ("co-rotativos, sem defasagem",     dois_aneis(+dphi, +dphi, 0.5)),
+            ("co-rotativos, defasados 0.3pi",   dois_aneis(+dphi, +dphi, 0.5, 0.3 * np.pi)),
+            ("co-rotativos, defasados 0.5pi",   dois_aneis(+dphi, +dphi, 0.5, 0.5 * np.pi)),
+    ]:
+        f, f_rec, prad = net_force(pos_, ph2, p0, omega)
+        esc = prad / C
+        print(f"[{nome:34s}] F_z/(P/c) = {f[2]/esc:+.6f}   |F|/(P/c) = "
+              f"{np.linalg.norm(f)/esc:.6f}   |F| = {np.linalg.norm(f):.3e} N")
+
+    # Independencia do raio: se F e mesmo fluxo de momento em regime estacionario,
+    # nao pode depender de onde a superficie foi desenhada. Inclui um caso de
+    # fases aleatorias, onde nenhuma simetria da malha ajuda o resultado.
+    rng_v = np.random.default_rng(3)
+    pos = build_array("linha", 8, 0.5 * lam)
+    ph_ = build_phases("progressiva", 8, np.pi / 2)
+    pos_r = build_array("grade", 9, 0.7 * lam)
+    ph_r = rng_v.uniform(0, 2 * np.pi, 9)
+    print("\n--- mesma configuracao, esferas de raios diferentes ---")
+    for mult in (20, 60, 180):
+        f, _, prad = net_force(pos, ph_, p0, omega, radius=mult * lam)
+        g, g_rec, qrad = net_force(pos_r, ph_r, p0, omega, radius=mult * lam)
+        print(f"[R = {mult:3d} lam] linha progressiva F_x/(P/c) = {f[0]/(prad/C):+.6f}"
+              f"   |  grade aleatoria |F|/(P/c) = {np.linalg.norm(g)/(qrad/C):.6f}"
+              f"  (|F-F_recuo|/(P/c) = {np.linalg.norm(g-g_rec)/(qrad/C):.1e})")

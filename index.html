@@ -327,6 +327,8 @@ function tiles(s) {
     ["pico local da razão", s.peak_ratio.toFixed(2).replace(".", ","), "máximo teórico = N = " + s.n + " (Cauchy–Schwarz)", "hot"],
     ["potência radiada", fmtE(s.P_rad) + " W", "1 dipolo (Larmor): " + fmtE(s.P1) + " W", ""],
     ["ganho de radiação P/(N·P₁)", gain.toFixed(3).replace(".", ","), ">1 = acoplamento reforça · <1 = suprime", gain > 1.05 ? "hot" : gain < 0.95 ? "cold" : ""],
+    ["força líquida ∮⟨T⟩·n̂ dA", fmtE(s.F_mag) + " N", "F = (" + s.F.map(v => fmtE(v, 1)).join(", ") + ") N · resíduo " + fmtE(s.F_resid, 1), s.F_frac > 0.01 ? "hot" : "cold"],
+    ["direcionalidade |F|/(P/c)", s.F_frac.toFixed(4).replace(".", ","), "0 = nenhum momento líquido sai · 1 = teto do foguete de fóton (P/c = " + fmtE(s.F_teto) + " N)", ""],
     ["massa equivalente U/c²", fmtE(s.m_eq) + " kg", "", ""],
     ["h estático a 1 m", fmtE(s.h_1m), "perturbação da métrica ~2Gm/(c²R)", ""],
     ["h vs. sensibilidade LIGO", fmtE(s.h_vs_ligo, 1) + "×", "LIGO ~10⁻²¹ · " + Math.round(-Math.log10(Math.max(s.h_vs_ligo, 1e-300))) + " ordens de grandeza abaixo", "cold"],
